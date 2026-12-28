@@ -1,0 +1,58 @@
+name: build
+on:
+  push:
+    paths: ['*.zip']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unzip, decompress, compile and sign
+        run: |
+          set -e
+          ZIP=$(ls -t *.zip 2>/dev/null | head -1)
+          if [ -z "$ZIP" ]; then
+            echo "No zip file found in the repository root"
+            exit 1
+          fi
+          echo "Using zip: $ZIP"
+          unzip -q "$ZIP" -d work
+          cd work
+          ls -la
+
+          if [ ! -f base.apk.xz ]; then
+            echo "base.apk.xz missing"
+            exit 1
+          fi
+          xz -d -f base.apk.xz
+          ls -lh base.apk
+          unzip -l base.apk | grep -i AndroidManifest || { echo "base.apk has no manifest"; exit 1; }
+
+          if [ -f seed/english_android_release_20261214-101335.zip.xz ]; then
+            xz -d -f seed/english_android_release_20261214-101335.zip.xz
+          fi
+
+          # CRITICAL: APK asset paths must start with assets/
+          mkdir -p assets/seed
+          if [ -f seed/english_android_release_20261214-101335.zip ]; then
+            cp seed/english_android_release_20261214-101335.zip assets/seed/
+            ls -lh assets/seed/
+          else
+            echo "WARNING: seed zip missing"
+          fi
+
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          JAR=$(ls $ANDROID_HOME/platforms/*/android.jar | sort -V | tail -1)
+          echo "BT=$BT JAR=$JAR"
+          mkdir classes dex
+          javac --release 8 -cp "$JAR" -d classes Boot.java
+          $BT/d8 --min-api 21 --lib "$JAR" --output dex $(find classes -name '*.class')
+          cp dex/classes.dex classes7.dex
+
+          zip -u base.apk classes7.dex
+          # pack under assets/ so getAssets().open("seed/...") works
+          if [ -f assets/seed/english_android_release_20261214-101335.zip ]; then
+            zip -u base.apk assets/seed/english
